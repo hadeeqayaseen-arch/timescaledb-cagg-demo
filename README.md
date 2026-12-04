@@ -1,245 +1,65 @@
-# AFS - Assessment Feedback System
+# TimescaleDB Continuous Aggregate Demo
 
-## 🎯 Complete Working Project - Ready to Run!
+Built for the MLH Open Source Week challenge. This project creates a **real-time Continuous Aggregate (CAGG)** on a TimescaleDB hypertable to pre-compute hourly metrics (average, min, max, sample count) so dashboard queries stay fast.
 
-This is a complete Java Swing application with proper OOP concepts including:
-- ✅ **Abstraction** (Person abstract class)
-- ✅ **Inheritance** (All person classes extend Person)
-- ✅ **Encapsulation** (Private fields with getters/setters)
-- ✅ **Polymorphism** (User interface, method overriding)
-- ✅ **Singleton Pattern** (FileManager)
-- ✅ **Service Layer** (Business logic separation)
-- ✅ **Modern UI** (Sidebar navigation like your screenshot)
+## What's inside
 
-## 📁 Project Structure
+| File | Purpose |
+|---|---|
+| `setup.sql` | Full setup: hypertable, sample data, CAGG, refresh policy, benchmarks |
+| `screenshots/` | Terminal captures of the results |
 
-```
-AFS_Project/
-├── src/
-│   └── afs/
-│       ├── AFS.java (Main Entry Point)
-│       ├── academicLeader/
-│       │   ├── service/
-│       │   │   ├── ModuleService.java
-│       │   │   ├── LecturerAssignmentService.java
-│       │   │   └── ReportService.java
-│       │   └── ui/
-│       │       └── AcademicLeaderDashboard.java (Modern Sidebar UI)
-│       ├── commonModel/
-│       │   ├── Person.java (Abstract)
-│       │   ├── User.java (Interface)
-│       │   ├── AcademicLeader.java
-│       │   ├── Admin.java
-│       │   ├── Lecturer.java
-│       │   ├── Student.java
-│       │   ├── Module.java
-│       │   ├── AssessmentType.java
-│       │   ├── Result.java
-│       │   ├── Feedback.java
-│       │   └── GradingSystem.java
-│       ├── commonService/
-│       │   ├── FileManager.java (Singleton)
-│       │   ├── LoginService.java
-│       │   └── Validation.java
-│       └── commonUi/
-│           └── LoginFrame.java (Modern gradient UI)
-├── *.txt (All 11 data files)
-├── compile.bat (Windows compile script)
-├── run.bat (Windows run script)
-├── compile.sh (Linux/Mac compile script)
-└── run.sh (Linux/Mac run script)
-```
+## Schema
 
-## 🚀 How to Run
+`sensor_data` is a hypertable partitioned on `time`:
 
-### Option 1: Using Scripts (Easiest)
+| Column | Type |
+|---|---|
+| time | timestamptz |
+| device_id | int |
+| temperature | double precision |
 
-**Windows:**
-```
-compile.bat
-run.bat
-```
+Sample data: 30 days of 1-minute readings across 5 devices (216,005 rows).
 
-**Linux/Mac:**
-```
-chmod +x compile.sh run.sh
-./compile.sh
-./run.sh
-```
+## The continuous aggregate
 
-### Option 2: Using Command Line
+`sensor_hourly` buckets readings per hour and device using `time_bucket('1 hour', time)`, storing `avg_temp`, `min_temp`, `max_temp`, and `samples`.
 
-**Compile:**
-```
-cd AFS_Project
-javac -d bin -sourcepath src src/afs/AFS.java src/afs/**/*.java
-```
+- `materialized_only = false` makes it **real-time**: queries combine pre-computed buckets with the newest raw rows.
+- A refresh policy (every 30 minutes, 3-hour start offset, 1-hour end offset) keeps it updated in the background.
 
-**Run:**
-```
-java -cp bin afs.AFS
-```
+## Results
 
-### Option 3: Using NetBeans
+Query: hourly average temperature for one device over the last 7 days.
 
-1. Open NetBeans
-2. File → Open Project
-3. Browse to `AFS_Project` folder
-4. Right-click project → Run
+| Query | Execution time |
+|---|---|
+| Raw `sensor_data` | 11.621 ms |
+| CAGG `sensor_hourly` | 0.267 ms |
 
-## 🔐 Login Credentials
+That is roughly **43x faster**. The raw query scanned about 10,000 rows and filtered out about 40,000 more, while the CAGG read about 168 pre-computed rows. The gap widens as the raw table grows, since the CAGG cost stays nearly flat.
 
-| Role | User ID | Password |
-|------|---------|----------|
-| **Academic Leader** | AL001 | leader123 |
-| Admin | A001 | admin123 |
-| Lecturer | L001 | lect123 |
-| Student | S001 | student123 |
+## Rolling totals
 
-## ✨ Features Implemented
+Window functions can't live inside a CAGG, so the hourly sums are stored in the CAGG and the rolling 24-hour total is computed at query time (see section 7 of `setup.sql`).
 
-### ✅ Login System
-- Modern gradient UI
-- Validation
-- Role-based routing
+## Run it yourself
 
-### ✅ Academic Leader Dashboard (Complete)
-- **Modern sidebar navigation** (matching your screenshot)
-- **Dashboard with statistics cards**:
-  * Total Modules count
-  * Active Lecturers count
-  * Classes count
-  * Reports Pending count
-- **Module Management**:
-  * View all modules
-  * Create new module
-  * Update module
-  * Delete module
-- **Lecturer Assignment**: Assign lecturers to modules
-- **Reports & Analytics**: View performance reports
-- **My Profile**: View and edit profile
-- **Logout**: Return to login screen
+1. Start TimescaleDB:
+   ```
+   docker run -d --name timescaledb -p 5432:5432 -e POSTGRES_PASSWORD=password timescale/timescaledb-ha:pg17
+   ```
+2. Open psql:
+   ```
+   docker exec -it timescaledb psql -U postgres
+   ```
+3. Run the contents of `setup.sql` (or from PowerShell: `Get-Content setup.sql | docker exec -i timescaledb psql -U postgres`).
 
-### 🎨 UI Design
-- Dark navy sidebar (#2C3E50)
-- Light gray content area (#ECF0F1)
-- White cards with statistics
-- Hover effects on buttons
-- Active button highlighting
-- Professional typography
+## Screenshots
 
-## 🏗️ OOP Concepts Demonstrated
+![Query plans](screenshots/explain-analyze.png)
+![CAGG output](screenshots/cagg-output.png)
 
-### 1. Abstraction
-```java
-public abstract class Person {
-    // Abstract methods
-    public abstract String getRole();
-    public abstract String toFileString();
-    public abstract void displayInfo();
-}
-```
+## Tech
 
-### 2. Inheritance
-```java
-public class AcademicLeader extends Person implements User {
-    // Inherits from Person, implements User
-}
-```
-
-### 3. Encapsulation
-```java
-private String id;
-private String name;
-// Private fields with public getters/setters
-public String getId() { return id; }
-```
-
-### 4. Polymorphism
-```java
-Person person = loginService.login(userId, password);
-// Can be Admin, AcademicLeader, Lecturer, or Student
-person.displayInfo(); // Calls appropriate method
-```
-
-### 5. Interface Implementation
-```java
-public interface User {
-    boolean authenticate(String password);
-    void updateProfile(String contactNo, String password);
-}
-```
-
-### 6. Singleton Pattern
-```java
-public class FileManager {
-    private static FileManager instance;
-    public static FileManager getInstance() {
-        if (instance == null) {
-            instance = new FileManager();
-        }
-        return instance;
-    }
-}
-```
-
-## 📊 Data Files
-
-All data files are in CSV format:
-
-1. **user.txt** - User credentials
-2. **Admin.txt** - Admin details
-3. **AcademicLeader.txt** - Academic Leader details
-4. **Lecturer.txt** - Lecturer details
-5. **Student.txt** - Student details
-6. **Modules.txt** - Module information
-7. **AssessmentTypes.txt** - Assessment types
-8. **Results.txt** - Student results
-9. **Feedback.txt** - Lecturer feedback
-10. **GradingSystem.txt** - Grading system
-11. **StudentClass.txt** - Class registrations
-
-## 🔧 System Requirements
-
-- Java JDK 8 or higher
-- Any OS (Windows, Linux, macOS)
-- 100MB free disk space
-
-## 📝 Next Steps
-
-To add other roles (Admin, Lecturer, Student):
-
-1. Copy `academicLeader` folder structure
-2. Create service classes for that role
-3. Create dashboard UI (similar to AcademicLeaderDashboard)
-4. Update LoginFrame to route to new dashboard
-
-## ⚠️ Important Notes
-
-- All `.txt` files must be in the project root (same level as src/)
-- Do NOT move data files inside src/
-- Main class is `afs.AFS`
-- Academic Leader features are fully functional
-- Other roles show "coming soon" message
-
-## 🎓 Academic Leader Features Working
-
-✅ Login authentication  
-✅ Dashboard with live statistics  
-✅ Module management (CRUD operations)  
-✅ Sidebar navigation  
-✅ Modern responsive UI  
-✅ Profile viewing  
-✅ Logout functionality  
-
-## 📞 Support
-
-For issues:
-1. Ensure all .txt files are in project root
-2. Check Java version: `java -version`
-3. Verify compilation: All .class files should be in bin/
-4. Check console for error messages
-
----
-
-**Developed for APU Assessment Feedback System**
+TimescaleDB (PostgreSQL 17), Docker, SQL.
